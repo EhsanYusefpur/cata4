@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>My Smart Catalog</title>
+<style>
+  :root{ --bg:#0f1720; --ui:#fff; --muted:rgba(255,255,255,.7) }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--ui);font-family:Segoe UI, Roboto, sans-serif;direction:rtl}
+  .viewer{position:relative;max-width:1100px;margin:20px auto;background:#07101b;border-radius:10px;overflow:hidden}
+  .slide-wrap{position:relative;padding-top:56.25%; background:#000; perspective: 1000px;}
+  .page{position:absolute; inset:0; transform-style: preserve-3d; transition: transform 1s ease; will-change: transform; z-index: 0; opacity: 0;}
+  .front, .back{position:absolute; inset:0; backface-visibility: hidden; background-size:contain; background-repeat:no-repeat; background-position:center;}
+  .back{background-color: #fff; background: linear-gradient(to left, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0) 100%); box-shadow: 0 0 20px rgba(0,0,0,0.5);}
+  .controls{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:space-between;padding:0 10px;pointer-events:none}
+  .btn{pointer-events:auto;background:rgba(0,0,0,.45);border:0;color:var(--ui);padding:10px;border-radius:8px}
+  .bottombar{display:flex;align-items:center;justify-content:space-between;padding:2px 12px;background:transparent;position:absolute;left:0;right:0;bottom:0}
+  .menu{display:flex;gap:4px;flex-wrap:nowrap;overflow:visible;max-width:none;flex-direction: row-reverse; margin-left:80px;}
+  .menu button{background:rgba(255,255,255,0.1);backdrop-filter:blur(5px);border:none;color:var(--muted);padding:4px 8px;border-radius:20px;cursor:pointer;font-size:12px}
+  .menu button.current{background:rgba(255,255,255,0.2);color:var(--ui)}
+  .title{font-size:12px;color:rgba(255,255,255,0.5);background:rgba(255,255,255,0.1);backdrop-filter:blur(5px);padding:4px 8px;border-radius:6px;margin-right:8px}
+  @media (max-width:700px){ .viewer{margin:8px;border-radius:6px} .menu{max-width:none} }
+</style>
+</head>
+<body>
+  <div class="viewer" id="viewer">
+    <div class="slide-wrap" id="slideWrap"></div>
+
+    <div class="controls">
+      <button class="btn" id="prevBtn" aria-label="Previous">◀</button>
+      <button class="btn" id="nextBtn" aria-label="Next">▶</button>
+    </div>
+
+    <div class="bottombar">
+      <button class="btn" id="audioBtn" style="position:absolute; left:12px; bottom:8px; padding:5px 8px; font-size:12px; border-radius:20px;">🔈 Play</button>
+      <div style="display:flex;align-items:center; margin-left:60px;">
+        <span class="title"> SZSM </span>
+      </div>
+      <div style="display:flex;align-items:center; flex:1; justify-content:flex-end;">
+        <div class="menu" id="menu"></div>
+      </div>
+    </div>
+  </div>
+
+  <audio id="bgAudio" loop preload="auto">
+    <source src="bg.mp3" type="audio/mpeg">
+    <source src="bg.ogg" type="audio/ogg">
+  </audio>
+
+<script>
+/* ---------- auto-detect slide images named 1.jpg, 2.jpg, ... ---------- */
+const slideWrap = document.getElementById('slideWrap');
+const menu = document.getElementById('menu');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const bgAudio = document.getElementById('bgAudio');
+const audioBtn = document.getElementById('audioBtn');
+
+let slides = [];
+let current = 0;
+let isAnimating = false;
+
+function addSlide(imgPath, index){
+  const el = document.createElement('div');
+  el.className = 'page';
+  el.dataset.index = index;
+
+  const front = document.createElement('div');
+  front.className = 'front';
+  front.style.backgroundImage = `url('${imgPath}')`;
+
+  const back = document.createElement('div');
+  back.className = 'back';
+
+  el.appendChild(front);
+  el.appendChild(back);
+
+  slideWrap.appendChild(el);
+  slides.push(el);
+
+  const btn = document.createElement('button');
+  btn.textContent = index + 1;
+  btn.dataset.index = index;
+  btn.addEventListener('click', ()=> goTo(parseInt(btn.dataset.index)));
+  menu.appendChild(btn);
+}
+
+/* Try loading images sequentially until 5 consecutive misses */
+(function detectSlides(){
+  const base = 'slides/'; // folder with images
+  const ext = '.jpg';     // change to .png if your images are png
+  let idx = 1;
+  let consecutiveFails = 0;
+  const maxConsecutiveFails = 6; // stop after this many misses
+  const maxCheck = 300; // safety cap
+
+  function checkNext(){
+    if(idx > maxCheck) return finalize();
+    const path = base + idx + ext;
+    const img = new Image();
+    img.onload = () => { addSlide(path, slides.length); consecutiveFails = 0; idx++; checkNext(); };
+    img.onerror = () => { consecutiveFails++; idx++; if(consecutiveFails >= maxConsecutiveFails) finalize(); else checkNext(); };
+    img.src = path;
+  }
+  checkNext();
+
+  function finalize(){
+    if(slides.length === 0){
+      slideWrap.innerHTML = '<div style="color:#fff;padding:20px">No slides found. Put images named 1.jpg, 2.jpg, ... into the "slides" folder.</div>';
+      return;
+    }
+    slides.forEach((s) => {
+      s.style.opacity = 0;
+      s.style.zIndex = 0;
+      s.style.transform = 'rotateY(0deg)';
+    });
+    slides[0].style.opacity = 1;
+    slides[0].style.zIndex = 1;
+    current = 0;
+    updateUI();
+  }
+})();
+
+/* navigation and UI updates */
+function updateUI(){
+  [...menu.children].forEach((b,i)=> b.classList.toggle('current', i===current));
+  prevBtn.disabled = (current===0);
+  nextBtn.disabled = (current===slides.length-1);
+}
+function goTo(i){
+  if(i === current || i < 0 || i > slides.length-1 || isAnimating) return;
+  isAnimating = true;
+  const direction = i > current ? 1 : -1;
+  const oldCurrent = current;
+  current = i;
+  const oldSlide = slides[oldCurrent];
+  const newSlide = slides[current];
+
+  // Prepare
+  slides.forEach((s, idx) => {
+    s.style.opacity = 0;
+    s.style.zIndex = 0;
+    s.style.transform = 'rotateY(0deg)';
+  });
+  oldSlide.style.opacity = 1;
+  oldSlide.style.zIndex = 2;
+  newSlide.style.opacity = 1;
+  newSlide.style.zIndex = 1;
+
+  // Animate
+  setTimeout(() => {
+    if(direction === 1){
+      oldSlide.style.transform = 'rotateY(-180deg)';
+    } else {
+      oldSlide.style.transform = 'rotateY(180deg)';
+    }
+  }, 20);
+
+  oldSlide.addEventListener('transitionend', () => {
+    oldSlide.style.opacity = 0;
+    oldSlide.style.zIndex = 0;
+    oldSlide.style.transform = 'rotateY(0deg)';
+    isAnimating = false;
+    updateUI();
+  }, {once: true});
+}
+
+prevBtn.addEventListener('click', ()=> goTo(current-1));
+nextBtn.addEventListener('click', ()=> goTo(current+1));
+document.addEventListener('keydown', (e)=> {
+  if(e.key==='ArrowRight') goTo(current+1);
+  if(e.key==='ArrowLeft') goTo(current-1);
+});
+
+/* swipe support */
+let touchStartX = null;
+slideWrap.addEventListener('touchstart', (ev)=> { touchStartX = ev.changedTouches[0].clientX; });
+slideWrap.addEventListener('touchend', (ev)=> {
+  if(touchStartX===null) return;
+  const dx = ev.changedTouches[0].clientX - touchStartX;
+  if(Math.abs(dx) > 40){ if(dx < 0) goTo(current+1); else goTo(current-1); }
+  touchStartX = null;
+});
+
+/* audio */
+audioBtn.addEventListener('click', ()=>{
+  if(bgAudio.paused){ bgAudio.play().catch(()=>{}); audioBtn.textContent = '🔈 Playing';}
+  else { bgAudio.pause(); audioBtn.textContent = '🔇 Muted'; }
+});
+bgAudio.addEventListener('play', ()=> audioBtn.textContent = '🔈 Playing');
+bgAudio.addEventListener('pause', ()=> audioBtn.textContent = '🔇 Muted');
+
+</script>
+</body>
+</html>
